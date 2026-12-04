@@ -9,3 +9,4 @@ python-dotenv
 scikit-learn
 psycopg[binary]
 tensorflow_cpu
+uvicorn[standard]

@@ -1,0 +1,214 @@
+\documentclass[twocolumn]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{references.bib} %Import the bibliography file
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{svg} 
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Air Quality: API para identificar errores y corregirlos en lecturas de calidad del aire para Guadalajara\\
+    \thanks{Universidad de Guadalajara}
+}
+
+\author{
+    \IEEEauthorblockN{Axel Morales Torres}
+    \IEEEauthorblockA{\textit{Centro Universitario de Ciencias Exactas e Ingenierías} \\
+    \textit{Universidad de Guadalajara}\\
+    Guadalajara, México \\
+    0009-0001-0597-2883}
+}
+\maketitle
+
+\begin{abstract}
+    El monitoreo confiable de datos ambientales como la calidad de aire frecuentemente es afectado por fallas en los sensores, huecos en las lecturas, y errores en la transmisión de datos. Este proyecto propone una estructura basada en redes neuronales de dos pasos para detectar y corregir errores en lecturas de concentración de 6 contaminantes.
+    
+    La primera parte del sistema consiste de un autoencoder que identifica lecturas anómalas. Si una anomalía es detectada, una Red Neuronal Convolucional de Grafos genera el valor esperado aprovechando una matriz de adyacencia generada mediante una prueba de correlación de Pearson sobre las lecturas de las diferentes estaciones meteorológicas. Estas estaciones están repartidas por la Zona Metropolitana de Guadalajara, esto permite al sistema capturar datos geográficos implícitos sin necesidad de coordenadas.
+    
+    Para mayor conveniencia y estabilidad, los modelos se empacaron en una API REST, se contenerizaron con Docker, y se desplegaron en Google Cloud Platform.
+\end{abstract}
+\begin{IEEEkeywords}
+GCN, Autoencoder, Cloud, Kubernetes, SQL
+\end{IEEEkeywords}
+\section{Introducción}
+    La contaminación es uno de los principales riesgos para la salud a los que la humanidad se encuentra expuesta. La OMS estimó en 2019 que el 99\% de la población mundial vivía en lugares que no siguen las directrices de la OMS sobre la calidad del aire, es decir, en donde la contaminación del aire es un riesgo constante a la salud. Igualmente, la OMS estima que cada año, 4.2 millones de personas mueren por condiciones provocadas por la contaminación ambiental \cite{world-health-organization-who-2024}.
+    
+    En México, el Instituto Nacional de Ecología y Cambio Climático (INECC) es el organismo gubernamental encargado de generar evidencia y datos para la toma de decisiones relacionadas al desarrollo sostenible y a la mitigación del cambio climático \cite{inecc_quehacemos}. Este instituto recopila y analiza datos de calidad del aire a nivel federal. 
+    
+    De acuerdo con el INECC, en México existen 34 sistemas de monitoreo de la calidad del aire en 30 estados, siendo Quintana Roo y Baja California Sur los dos estados sin sistemas de monitoreo. Estos sistemas agrupan un total de 249 estaciones repartidas en 103 ciudades y áreas metropolitanas \cite{inecc2019calidad}.
+    
+    El instituto argumenta que estos sistemas de monitoreo nos permiten conocer -con niveles aceptables de confiabilidad- la calidad del aire en cuanto a contaminantes específicos, lo que a su vez nos permite formular estrategias para controlar y mitigar el impacto que una mala calidad del aire tendría en la población.
+    
+    En Jalisco, contamos con un Sistema de Monitoreo de la Calidad del Aire ubicado en la Zona Metropolitana de Guadalajara. Este es administrado por la Secretaría de Medio Ambiente y Desarrollo Territorial y consta de 13 estaciones de monitoreo distruibuídas por la ciudad \cite{semadet_airejalisco}.
+    
+    De acuerdo con el INECC, el Sistema de Monitoreo de la Calidad del Aire de Guadalajara está conectado al Sistema Nacional de Información de la Calidad del Aire (SINAICA), un conjunto de programas que permiten consultar los datos de calidad del aire a nivel nacional, en tiempo real, de manera visual y sin restricción de acceso \cite{inecc_sinaica}.
+    
+    El SINAICA es sin duda una herramienta muy útil en la lucha contra la contaminación ambiental, sin embargo, no existen controles para asegurar la integridad de los datos en caso de fallas intermitentes en los sensores o durante la transmisión de datos \cite{10.5555/3060832.3060999}.
+    
+    Un síntoma de esto es un conjunto de datos con muchos valores atípicos, lo que podemos observar en el conjunto de datos de calidad del aire de la Zona Metropolitana de Guadalajara.
+\section{Marco Teórico}
+    \subsection{Autoencoders.}
+        Descritos por Goodfellow et. al. en su libro ``Deep Learning'', un autoencoder es un tipo de red neuronal que intenta copiar la entrada en su salida \cite{Goodfellow-et-al-2016}. Por sí solo esto no es muy útil, sin embargo, lo interesante es cómo logran copiar la entrada a la salida, pues la red neuronal está restringida por un cuello de botella en la capa media:
+        \begin{figure}[H]
+            \centering
+            \includesvg[width=0.75\linewidth]{imagenes/nn.svg}
+            \caption{Diagrama de la estructura de un Autoencoder}
+            \label{fig:placeholder}
+        \end{figure}
+        Este cuello de botella obliga al modelo a ``aprender'' una función que describe la forma de los datos que se están analizando, esto significa que podemos detectar anomalías calculando el error de reconstrucción. Si el modelo produce una salida similar a la entrada, esto quiere decir que los datos son correctos, de lo contrario, hemos identificado una anomalía.
+    \subsection{Redes Neuronales Convolucionales de Grafos.}
+        Las redes convolucionales de grafos combinan los dos temas favoritos de los estudiantes de ingeniería, los grafos y las redes neuronales. Podemos encontrar grafos tanto en la naturaleza como en lugares más abtractos, su topología nos permite analizar datos y su relación entre sí, lo que nos permite hacer hayazgos más importantes y relevantes comparados a los que haríamos si los datos se analizaran por sí solos \cite{zhang2019graph}.
+
+        El problema con el análisis de grafos yace en la complejidad de las estructuras y relaciones representadas. Una solución a esto es aprovechar una red neuronal para analizar los datos por nosotros.
+    \subsection{Contenedores.}
+        Un contenedor es un ambiente virtualizado que empaca todas las dependencias necesarias para ejecutar una aplicación, aislando el entorno de ejecución a otros contenedores y a la máquina anfitriona sobre la que se ejecuta, pero compartiendo el kernel, lo que hace el entorno mucho más ligero comparado con una máquina virtual convencional \cite{lopez2022contenedores}.
+\section{Desarrollo}
+    El primer paso del desarrollo del proyecto fue realizar una limpieza de datos, pues el dataset recolectado por SEMADET tiene muy mala calidad de datos; hay entradas incorrectas, faltantes, o columnas enteras vacías. Esta limpieza se realizó con Pandas, las entradas faltantes se llenaron con el método de llenado hacia adelante y se limitaron las entradas a los últimos 5 años del dataset para tener todas las columnas (2019-2024).
+
+    Una vez realizada la limpieza de datos, se desarrollaron los modelos de redes neuronales. Se optó por iniciar con los autoencoders data la simplicidad tanto de los datos como del modelo. Debido a la mala calidad de los datos, se tuvo que utilizar el escalador robusto de SKLearn, lo que permitió llegar a una precisión del 92\%, como podemos ver en la figura \ref{fig:ae}.
+
+    Una vez completados los autoencoders se comenzó con el desarrollo de los modelos de grafos, para ello se inició con un análisis de correlación de Pearson, que se utilizó para relacionar las diferentes estaciones de lectura:
+        \begin{figure}[H]
+        \centering
+        \includegraphics[width=\linewidth]{imagenes/graph.png}
+        \caption{Grafo de estaciones de lectura ambiental}
+        \label{fig:graph}
+    \end{figure}
+    Se optó por este enfoque dado que no se tenía la ubicación geográfica exacta de las estaciones y que si consideramos las condiciones climatológicas de la ciudad, la cercanía entre dos estaciones no necesariamente implica que haya una correlación. Los nodos representan las diferentes estaciones y los aristas conectan a los nodos que se influencian entre sí, con el peso siendo el valor de esa influencia.
+
+    Al inicio se desarrolló el modelo para solo utilizar el grafo y las lecturas actuales como entrada, sin embargo, como podemos observar en la figura \ref{fig:gcn}, entregó resultados muy pobres, por lo que se incorporaron como entradas las últimas 3 lecturas para tener un histórico reciente, las anteriores 24 horas, la hora actual y el día de la semana.
+
+    El razonamiento para esto es que con las últimas 3 horas la red tiene una idea de cuál es la tendencia del contaminante a analizar, al saber cuánto era hace 24 horas tiene una referencia de ese periodo exacto de tiempo, y con el día y hora tiene una idea del comportamiento general de los contaminantes (por ejemplo) un martes a las 8 de la mañana comparado con un domingo a las 2 de la mañana.
+    
+    Se entrenaron modelos para todos los contaminantes contemplados, todos con rendimiento similar. Dada la calidad de los datos, únicamente se logró un 77\% de precisión en la GCN, lo cual sigue siendo superior a la base.
+
+    Una vez se completaron los modelos, se desarrolló una sencilla API REST con el framework para Python FastAPI, esta API permite acceso a inferencia de datos con los modelos. Obteniendo resultados en unos cuántos milisegundos, una sola llamada a la API nos permite saber cuáles lecturas son anómalas y automáticamente genera las correcciones correspondientes además de generar valores para lecturas faltantes.
+
+    Una vez la API se probó de manera satisfactoria en un entorno local, la aplicación se guardó en un contenedor y se publicó tanto en un repositorio de GitHub tanto como en GHCR gracias a las acciones de GitHub. El contenedor creado se desplegó en GCP, en donde también existe una base de datos SQL.
+
+\section{Teoría de Implementación}
+    El sistema propuesto consiste de dos fases, la primera utiliza un autoencoder como detector de anomalías auto supervisado, aprovechando su habilidad para modelar representaciones de datos comprimidas \cite{DBLP:journals/corr/MalhotraRAVAS16}. Mientras que la segunda parte es activada cuando una falla es detectada. Consiste de una GCN basada en la metodología propuesta por Kipf y Welling \cite{kipfwell}, aprovecha la topología de la red de sensores y datos históricos para reproducir el valor esperado.
+
+    La API de inferencia se empacó en un contenedor Docker, con la finalidad de permitir fácil aprovisionamiento, accesibilidad, y asegurar disponibilidad. Este contenedor es descrito en un Dockerfile presente en el repositorio de GitHub y la respectiva imagen de contenedor es creada al momento de hacer un push al repositorio mediante GitHub Actions, este contenedor es almacenado en el registro de contenedores de GitHub y finalmente, la imagen es descargada al entorno de GCP, en donde un clúster de Kubernetes compuesto de 3 nodos aprovisiona la imagen más reciente.
+
+    Para este proof of concept únicamente se desplegaron los modelos relevantes para el contaminante $PM_{10}$.
+
+    A continuación se muestra un ejemplo de la entrada JSON enviada a la API:
+\begin{verbatim}
+{
+    "timestamp": "2026-12-04T17:51:33.381Z",
+    "readings": {
+        "AGU": 42.5,
+        "ATM": 58.1,
+        "COU": 39,
+        "LDO": 51.2,
+        "MIR": 295,
+        "OBL": 47.8,
+        "PIN": 71,
+        "SAN": 44.1,
+        "SFE": 55.3,
+        "SMT": 49.7,
+        "TLA": 63.4,
+        "VAL": 38.9
+    },
+    "lag_1h": {
+        "additionalProp1": 0,
+        "additionalProp2": 0,
+        "additionalProp3": 0
+    },
+    "lag_2h": {
+        "additionalProp1": 0,
+        "additionalProp2": 0,
+        "additionalProp3": 0
+    },
+    "lag_3h": {
+        "additionalProp1": 0,
+        "additionalProp2": 0,
+        "additionalProp3": 0
+    },
+    "lag_24h": {
+        "additionalProp1": 0,
+        "additionalProp2": 0,
+        "additionalProp3": 0
+    }
+}
+\end{verbatim}
+El campo ``timestamp'' informa al modelo del momento en que se capturaron las lecturas, el campo ``readings'' contiene las lecturas y finalmente, los campos ``lag1h'', ``lag2h'', ``lag3h'' y ``lag24h'' contienen las lecturas anteriores. En el proyecto final estas lecturas se obtendrán directamente de la base de datos, sin embargo, para este proof of concept se decidió dejarlas como parte de la entrada para mantener la simplicidad.
+
+La respuesta de la API es mucho más larga, por lo que no la incluiremos en este reporte, pero puede revisarse en \url{http://34.23.231.236/docs}. Esta contiene lo siguiente:
+\begin{itemize}
+    \item ID del registro : int.
+    \item Timestamp utilizado : timestamp.
+    \item Contaminante medido : string.
+    \item Anomalías detectadas : bool.
+    \item Estaciones Anómalas : array.
+    \begin{itemize}
+        \item Estación : string.
+    \end{itemize}
+    \item Diagnóstico de Estaciones : objeto.
+    \begin{itemize}
+        \item Estación : objeto
+        \begin{itemize}
+            \item Estado de anomalía : bool.
+            \item Razón : string.
+            \item Error de reconstrucción : double | null.
+            \item Umbral de anomalía : double.
+        \end{itemize}
+    \end{itemize}
+    \item Lecturas en crudo : objeto conteniendo doubles con los valores de cada estación, mismos valores de entrada.
+    \item Lecturas corregidas : objeto conteniendo doubles con los valores de cada estación salidos del Autoencoder.
+    \item Predicción de la GCN : objeto conteniendo doubles con los valores de cada estación salidos de la GCN.
+\end{itemize}
+\section{Resultados}
+    Se desarrolló y desplegó de manera satisfactoria una herramienta para imputación de datos en tiempo real. El modelo demuestra que generar un grafo mediante una prueba de correlación de Pearson crea una topología lo suficientemente robusta para identificar y corregir lecturas anómalas. Al tener un desempeño superior a la base de persistencia, este sistema es capaz de reconstruir datos de calidad del aire de toda la ciudad de manera instantánea.
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=\linewidth]{imagenes/tablaAE.png}
+        \caption{$R^2$ del autoencoder}
+        \label{fig:ae}
+    \end{figure}
+        \begin{figure}[H]
+        \centering
+        \includegraphics[width=\linewidth]{imagenes/tablaGCN.png}
+        \caption{$R^2$ del GCN}
+        \label{fig:gcn}
+    \end{figure}
+    A continuación se muestra un ejemplo de la respuesta final de la API:
+    \begin{verbatim}
+content-length: 2050 
+content-type: application/json 
+date: Fri,04 Dec 2026 17:58:07 GMT 
+server: uvicorn
+
+"gcn_full_prediction": {
+    "AGU": 42.88,
+    "ATM": 58.48,
+    "CEN": 33.57,
+    "COU": 45.16,
+    "LDO": 47.3,
+    "MIR": 54.06,
+    "OBL": 48.4,
+    "TLA": 63.93,
+    "VAL": 39.26,
+    "PIN": 71.73,
+    "SFE": 55.3,
+    "SAN": 45.53,
+    "SMT": 24.5
+}
+    \end{verbatim}
+    Como se mencionó anteriormente, la respuesta completa incluye muchos más datos que permiten un análisis más minucioso, sin embargo, se muestran los datos más importantes para los resultados del proyecto.
+\section{Conclusión}
+La arquitectura implementada demuestra que es viable desplegar modelos híbridos de aprendizaje profundo sobre grafos en una infraestructura elástica, segura y reproducible en la nube. La combinación de Autoencoder y GCN permite detectar y aislar sensores defectuosos sin degradar las lecturas válidas del resto de la red.
+
+Como trabajo a futuro, se plantea conectar el middleware directamente a un flujo de ingestación horaria en tiempo real para poblar dinámicamente las ventanas de rezago de 1 a 24 horas desde PostgreSQL, así como incorporar los modelos correspondientes a los contaminantes no incluidos en este proof of concept.
+\section{Referencias}
+\printbibliography[heading=none]
+\end{document}

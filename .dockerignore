@@ -7,3 +7,5 @@ scripts/
 .git/
 .github/
 venv/
+Reports
+Reports/*

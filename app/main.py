@@ -148,3 +148,7 @@ def get_history(limit: int = 20, db: Session = Depends(get_db)):
         }
         for r in rows
     ]
+
+@app.get("/")
+async def read_index():
+    return {"message": "I love Aqours!"}

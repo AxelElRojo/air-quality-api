@@ -8,7 +8,7 @@ on:
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   GKE_CLUSTER: air-quality-cluster
-  GKE_ZONE: us-central1-a
+  GKE_ZONE: us-east1
   IMAGE_NAME: air-quality-api
 
 jobs:
